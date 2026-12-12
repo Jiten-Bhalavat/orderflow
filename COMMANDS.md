@@ -1,7 +1,8 @@
 # OrderFlow: Recording Script (Commands + Narration)
 
 **Target length:** ~36 minutes (hard limit 40). Every section has a time budget.
-**Shell:** Windows PowerShell, run from `E:\Personal Projects\Mercor\orderflow`.
+**Machine:** MacBook (Apple Silicon or Intel), Docker Desktop for Mac.
+**Where you type:** the **terminal built into Docker Desktop** (the **Terminal** button in the bottom-right corner of the Docker Desktop window). It's a normal zsh shell. Docker Desktop stays on screen the whole time; the only other window is the browser.
 
 How to read each step:
 
@@ -9,95 +10,137 @@ How to read each step:
 |---|---|
 | **DO** | What you click or type on screen |
 | **SAY** | What you speak, word for word (adapt freely) |
-| `command` | Type it in the terminal |
+| `command` | Type it in the Docker Desktop terminal |
 | **WHY** | Why this command, and why not the alternative. Say it out loud. |
 | **SEE** | What should appear. If you see it, move on. |
 | **MISTAKE / FIX / BEFORE vs AFTER** | The bug storyline: show the problem, fix it, compare the numbers |
 
-All numbers in this script were **measured on this machine** while building the project. Yours may differ slightly. Always read the real number off your screen.
+**About the numbers:** the before/after numbers in this script were measured while building the project. Your Mac will give slightly different numbers (Apple Silicon is often faster). **Always read the real number off your screen and say that.** The ratios (huge vs tiny, slow vs fast) will be the same.
 
-> **Storyline:** "I inherited this production stack from another team. It runs, but it has problems. In this video I build it, run it, find four real production bugs, fix them live, and roll out a new version with zero downtime."
+**How fixes are applied on camera:** each bug has its fix prepared in `bugs/`. You apply it with `./bugs/toggle.sh <n> fixed`, then show the exact change with `git --no-pager diff`. The diff shows the broken lines in red and the fixed lines in green. That's clearer on video than live typing and impossible to mistype.
+
+> **Storyline:** "I inherited this production stack from another team. It runs, but it has problems. In this video I build it, run it, find four real production bugs, fix them, and roll out a new version with zero downtime."
 
 ---
 
-## 0. Before you hit record (off camera, ~10 minutes)
+## 0. Before you hit record (off camera, ~10 minutes, once per Mac)
 
-Do these once. **None of this is recorded.**
+**First time only: get the project onto the Mac.** The GitHub repo is private, so sign in first (`gh auth login`, or use a GitHub personal access token as the password when git asks).
 
-```powershell
-cd "E:\Personal Projects\Mercor\orderflow"
-.\scripts\bootstrap.ps1                                  # only if not done already
-docker compose --profile monitoring down -v --remove-orphans   # clean slate, fresh volumes
-.\bugs\toggle.ps1 -Bug all -State broken                 # plant all 4 bugs
-(Get-Content .env) -replace '^ORDERS_VERSION=.*','ORDERS_VERSION=v1' | Set-Content .env -Encoding ascii
-docker buildx bake                                       # build all images (warm cache)
-docker buildx bake orders-naive                          # the "before" image, takes ~1 minute
-docker scout quickview orderflow/orders:v1               # warm up Scout (needs Docker login)
+Open **Terminal.app** (Cmd + Space, type `Terminal`) and run:
+
+```bash
+git clone https://github.com/Jiten-Bhalavat/orderflow.git ~/orderflow
+cd ~/orderflow
+chmod +x scripts/*.sh bugs/toggle.sh
+./scripts/bootstrap.sh
 ```
 
-Checklist:
+`bootstrap.sh` creates `.env` and the database password in `secrets/`, and pre-downloads every base image so nothing downloads on camera.
+
+**Before every take** (also after a rehearsal), in the project folder:
+
+```bash
+cd ~/orderflow
+docker compose --profile monitoring down -v --remove-orphans
+./bugs/toggle.sh all broken
+git checkout services/inventory/app.py
+perl -pi -e 's/^ORDERS_VERSION=.*/ORDERS_VERSION=v1/' .env
+docker image rm orderflow/orders:v2
+docker buildx bake
+docker buildx bake orders-naive
+docker scout quickview orderflow/orders:v1
+git status
+```
+
+- `down -v` deletes the containers **and the volumes**, so the notifier bug (Bug 3) happens again.
+- `toggle.sh all broken` puts all 4 bugs back. `git checkout` removes test edits from `app.py`.
+- `image rm ...:v2` deletes the version from the last rolling update. "No such image" is fine.
+- `bake` rebuilds the v1 images, and `bake orders-naive` builds the 1.88 GB "before" image (~1 minute the first time).
+- `scout quickview` warms up Scout. It needs you signed in to Docker Desktop.
+- `git status` must show **no modified files** (`nothing to commit`). If it lists files, a bug fix or test edit is still applied.
+
+> zsh tip: don't paste lines ending in `# comment` into the terminal. By default zsh treats `#` as a command, not a comment. Every command in this file is comment-free for that reason.
+
+**Checklist:**
 - [ ] **Docker Desktop is running and you are signed in** (top-right of Docker Desktop). Scout needs a login.
-- [ ] Terminal font is big (Ctrl + mouse wheel). Close Slack, email and notifications.
-- [ ] VS Code is closed (you'll open it on camera).
+- [ ] Docker Desktop has a **Terminal** button in the bottom-right corner. If you don't see it: Docker Desktop → **Settings (gear)** → **General** → enable the Docker terminal, then restart Docker Desktop.
+- [ ] Docker Desktop → **Settings → Resources**: at least **4 CPUs and 6 GB memory** (13 containers + builds).
+- [ ] Terminal font is big: **Cmd +** in the Docker Desktop terminal.
+- [ ] Turn on **Do Not Disturb** (Control Center → Focus). Quit Slack, Mail, Messages.
+- [ ] Use **Google Chrome** for the browser parts. Chrome always resolves `jaeger.localhost` etc. to your Mac; Safari may not.
 - [ ] Browser: close all tabs. You'll open them on camera.
-- [ ] `services\inventory\app.py` has no leftover "change" comments from a practice run.
-- [ ] Have this file open on a **second monitor or your phone**, not on the recorded screen.
+- [ ] Have this file open on a **second screen or your phone**, not on the recorded screen.
+- [ ] Close Terminal.app. On camera you only use Docker Desktop's terminal.
 
 ---
 
 ## 1. Intro and opening the tools (⏱ 0:00 – 2:30)
 
-**DO:** Start on the Windows desktop.
+**DO:** Start on the macOS desktop.
 
-**SAY:** "Hi, in this video I'll walk through a production-style microservices system that I run entirely in Docker. It's called OrderFlow, an event-driven order pipeline. It has 13 containers, three programming languages, a message broker, distributed tracing and a reverse proxy. I'll build it, run it, debug four real production problems live, and do a zero-downtime deployment."
+**SAY:** "Hi, in this video I'll walk through a production-style microservices system that I run entirely in Docker. It's called OrderFlow, an event-driven order pipeline. It has 13 containers, three programming languages, a message broker, distributed tracing and a reverse proxy. I'll build it, run it, debug four real production problems, and do a zero-downtime deployment."
 
-**DO:** Click the **Start menu**, type **Docker Desktop**, click it.
+**DO:** Press **Cmd + Space**, type **Docker**, press Enter (or click the Docker whale in the Dock).
 
-**SAY:** "I'm clicking on Docker Desktop. It's opening now. Docker Desktop runs the Docker Engine inside a lightweight WSL 2 Linux VM. That's why Linux containers run natively on Windows."
+**SAY:** "I'm opening Docker Desktop. On a Mac, Docker Desktop runs the Docker Engine inside a lightweight Linux virtual machine, because containers need a Linux kernel and macOS doesn't have one. Docker Desktop manages that VM for me, including file sharing and networking."
 
-**DO:** Click the **Containers** tab on the left.
+**DO:** Click **Containers** on the left.
 
-**SAY:** "This is the Containers tab. It's empty right now because I'm starting from a clean slate."
+**SAY:** "This is the Containers view. It's empty right now because I'm starting from a clean slate."
 
 **DO:** Click **Images**.
 
-**SAY:** "In Images you can see the OrderFlow images I built earlier: orders, inventory, payment, notifier, dashboard. Notice the sizes. The orders image is about 30 megabytes. We'll see why in a minute."
+**SAY:** "In Images you can see the OrderFlow images I built earlier: orders, inventory, payment, notifier, dashboard. Notice the sizes. The orders image is about 30 megabytes, and there's one called `naive` that's almost 2 gigabytes. We'll see why in a minute."
 
 **DO:** Click **Volumes**, then **Builds**.
 
 **SAY:** "Volumes is where persistent data lives: Postgres, Redis and RabbitMQ data survive container restarts here. Builds shows the history of every BuildKit build, with timing and cache hits."
 
-**DO:** Click the **Start menu**, type **Visual Studio Code**, open it. Click **File → Open Folder**, choose `E:\Personal Projects\Mercor\orderflow`. Press **Ctrl + `** to open the terminal.
+**DO:** Click the **Terminal** button in the bottom-right corner of Docker Desktop.
 
-**SAY:** "Now I'm opening VS Code with the project folder, and I'm opening the integrated terminal with Control plus backtick. I'll run everything from here."
+**SAY:** "Docker Desktop has a built-in terminal, so I'll run every command from right here and keep the GUI next to it. First I move into the project folder."
 
-```powershell
+```bash
+cd ~/orderflow
 docker version --format "Client {{.Client.Version}} / Engine {{.Server.Version}}"
 ```
 
 **WHY:** "I always confirm the client and engine versions first. Behaviour changes between versions. For example, Docker Engine 29 removed support for old API versions, which broke an older Traefik release while I was building this project."
 
-**SEE:** `Client 29.x / Engine 29.x`
+**SEE:** `Client 29.x / Engine 29.x` (or newer)
 
 ---
 
 ## 2. Architecture tour (⏱ 2:30 – 5:00)
 
-**DO:** In VS Code's file explorer, open `README.md` and point at the diagram.
+```bash
+head -12 README.md
+```
+
+**WHY:** "`head` prints the top of the file. That's where I keep the architecture diagram, so anyone opening the repo sees the system first."
 
 **SAY:** "Here's the architecture. A customer places an order through Traefik, our reverse proxy. The Go API writes the order **and** an event into Postgres in one transaction. That's the transactional outbox pattern. A relay process publishes the event to RabbitMQ. Then a Python inventory service reserves stock in Redis, a Node.js payment service charges the card, and a Python notifier writes the customer notification. Every hop is traced with OpenTelemetry into Jaeger."
 
-**DO:** Collapse/expand the `services` folder.
+```bash
+ls services
+```
 
 **SAY:** "Each service has its own folder and its own Dockerfile. There's Go, Python and Node, and each language needs a different image strategy."
 
-**DO:** Open `compose.yaml`. Scroll slowly through the `x-` blocks at the top.
+```bash
+sed -n '18,53p' compose.yaml
+```
 
-**SAY:** "This is the compose file. At the top I use YAML anchors, these `x-` blocks. `x-hardened` is a security baseline: read-only filesystem, all Linux capabilities dropped, no-new-privileges, an init process, and log rotation. Every application service inherits it with one line, `<<: *hardened`. That way, if someone adds a new service, it's secure by default and the config isn't copy-pasted ten times."
+**WHY:** "`sed -n` with a line range prints just that part of the file: the reusable blocks at the top of the compose file."
 
-**DO:** Scroll to the bottom, to the `networks:` section.
+**SAY:** "This is the top of the compose file. I use YAML anchors, these `x-` blocks. `x-hardened` is a security baseline: read-only filesystem, all Linux capabilities dropped, no-new-privileges, an init process, and log rotation. Every application service inherits it with one line, `<<: *hardened`. That way, if someone adds a new service, it's secure by default and the config isn't copy-pasted ten times."
 
-**SAY:** "There are four networks. `backend` is marked `internal: true`, so databases and workers have **no route to the internet and no published ports**. Only Traefik publishes a port to my machine, port 8080. The `socket` network isolates the Docker socket proxy. I'll prove this isolation later."
+```bash
+sed -n '338,347p' compose.yaml
+```
+
+**SAY:** "There are four networks. `backend` is marked `internal: true`, so databases and workers have **no route to the internet and no published ports**. Only Traefik publishes a port to my Mac, port 8080. The `socket` network isolates the Docker socket proxy. I'll prove this isolation later."
 
 ---
 
@@ -105,21 +148,25 @@ docker version --format "Client {{.Client.Version}} / Engine {{.Server.Version}}
 
 ### 3.1 The optimized Go Dockerfile
 
-**DO:** Open `services\orders\Dockerfile`.
+```bash
+cat services/orders/Dockerfile
+```
 
 **SAY:** "This is the Go API's Dockerfile. It's a multi-stage build. Stage one uses the full Go toolchain to compile. Stage two copies **only the compiled binary** into `distroless/static`, an image with no shell, no package manager, just CA certificates and a non-root user."
 
-**SAY (pointing at `--platform=$BUILDPLATFORM`):** "This line makes the compiler run natively on my machine and cross-compile for the target architecture. Building for ARM doesn't need slow QEMU emulation."
+**SAY (pointing at `--platform=$BUILDPLATFORM`):** "This line makes the compiler run natively on my Mac's ARM chip and cross-compile for whatever architecture I target. Building for Intel servers doesn't need slow emulation."
 
 **SAY (pointing at `--mount=type=cache`):** "These are BuildKit cache mounts. The Go module cache and build cache persist between builds, even when the layer itself has to rebuild."
 
 ### 3.2 MISTAKE: the naive image
 
-**DO:** Open `services\orders\Dockerfile.naive`.
+```bash
+cat services/orders/Dockerfile.naive
+```
 
 **SAY:** "And this is what a first attempt usually looks like: one stage, `FROM golang`, copy everything, build. It works. But let's look at what it costs."
 
-```powershell
+```bash
 docker images orderflow/orders
 ```
 
@@ -127,14 +174,16 @@ docker images orderflow/orders
 
 **SEE / BEFORE vs AFTER:**
 
-| Image | Size |
+| Image | Size (measured) |
 |---|---|
-| `orderflow/orders:naive` | **1.88 GB** |
-| `orderflow/orders:v1` | **30.5 MB** |
+| `orderflow/orders:naive` | **~1.88 GB** |
+| `orderflow/orders:v1` | **~30.5 MB** |
 
-**SAY:** "See, here's the mistake. The naive image is **1.88 gigabytes**. The optimized image is **30.5 megabytes**, about **62 times smaller**. That's faster pulls, faster autoscaling, and less storage cost on every node. But size isn't even the worst part. Look at this:"
+**DO:** Click **Images** in Docker Desktop, so the same two sizes are visible in the GUI too.
 
-```powershell
+**SAY:** "See, here's the mistake. The naive image is **[read: about 1.9] gigabytes**. The optimized image is **[read: about 30] megabytes**, roughly **60 times smaller**. That's faster pulls, faster autoscaling, and less storage cost on every node. But size isn't even the worst part. Look at this:"
+
+```bash
 docker run --rm --entrypoint sh orderflow/orders:naive -c "whoami; ls /usr/local/go/bin"
 ```
 
@@ -144,19 +193,19 @@ docker run --rm --entrypoint sh orderflow/orders:naive -c "whoami; ls /usr/local
 
 **SAY:** "The naive container runs as **root**, and it ships a **full Go compiler** into production. If someone breaks into this container, they get root and a toolchain to build whatever they want. Now the optimized one:"
 
-```powershell
+```bash
 docker run --rm --entrypoint sh orderflow/orders:v1
 ```
 
 **SEE:** `exec: "sh": executable file not found in $PATH`
 
-**SAY:** "There's no shell at all. The error is the point: there's nothing to exploit. **Before:** 1.88 GB, root, compiler included. **After:** 30.5 MB, non-root, no shell."
+**SAY:** "There's no shell at all. The error is the point: there's nothing to exploit. **Before:** almost 2 GB, root, compiler included. **After:** about 30 MB, non-root, no shell."
 
 **WHY distroless and not alpine or scratch:** "Alpine has a shell and a package manager, which is more attack surface. `scratch` is empty, but it has no CA certificates and no non-root user, so I'd have to add them by hand. Distroless static is the middle ground: exactly what a static binary needs, and nothing else."
 
 ### 3.3 Build everything in parallel with Bake
 
-```powershell
+```bash
 docker buildx bake --print orders
 ```
 
@@ -164,7 +213,7 @@ docker buildx bake --print orders
 
 **SAY:** "Bake is BuildKit's build orchestrator. Instead of five separate `docker build` commands, `docker-bake.hcl` declares all five images, and they build **in parallel** with shared settings."
 
-```powershell
+```bash
 docker buildx bake
 ```
 
@@ -174,77 +223,79 @@ docker buildx bake
 
 ### 3.4 MISTAKE: the build cache bug (Bug 4)
 
-**DO:** Open `services\inventory\app.py`. At the very bottom add a new line: `# small change`. Save (**Ctrl+S**).
+**SAY:** "Now a developer changes one line of Python code in the inventory service. I'll simulate that by appending a comment to the file, then rebuild and time it."
 
-**SAY:** "Now a developer changes one line of Python code. Let's rebuild the inventory image and time it."
-
-```powershell
-Measure-Command { docker buildx bake inventory } | Select-Object TotalSeconds
+```bash
+echo "# small change" >> services/inventory/app.py
+time docker buildx bake inventory
 ```
 
-**WHY:** "`Measure-Command` is PowerShell's stopwatch. It gives me a hard number instead of a feeling."
+**WHY:** "`>>` appends a line to the file, which is a real source change. `time` is the shell's stopwatch. It gives me a hard number instead of a feeling. The number to read is **total** at the end."
 
-**SEE:** About **14 seconds**. In the Builds tab or the output you'll see `pip install` running again.
+**SEE:** About **14 seconds** total. In the output (and in Docker Desktop → **Builds**) you see `pip install` running again.
 
-**SAY:** "See, here's the mistake. I changed **one line of code**, and it took **14 seconds** because it **reinstalled every Python dependency**. Let's look at why."
+**SAY:** "See, here's the mistake. I changed **one line of code**, and it took **[read] seconds** because it **reinstalled every Python dependency**. Let's look at why."
 
-**DO:** Open `services\inventory\Dockerfile`. Point at `COPY . .` followed by `RUN ... pip install`.
-
-**SAY:** "Docker caches layers in order. Once one layer changes, every layer after it rebuilds. Here `COPY . .` copies **all the source code** before `pip install`. So any code change invalidates the dependency layer. Our task is to copy only `requirements.txt` first, install, and copy the code later."
-
-**DO:** Replace these two lines:
-```dockerfile
-COPY . .
-RUN /venv/bin/pip install -r requirements.txt
+```bash
+cat services/inventory/Dockerfile
 ```
-with:
-```dockerfile
-COPY requirements.txt .
-RUN --mount=type=cache,target=/root/.cache/pip \
-    /venv/bin/pip install -r requirements.txt
+
+**DO:** Point at `COPY . .` followed by `RUN ... pip install`.
+
+**SAY:** "Docker caches layers in order. Once one layer changes, every layer after it rebuilds. Here `COPY . .` copies **all the source code** before `pip install`. So any code change invalidates the dependency layer. Our task is to copy only `requirements.txt` first, install, and copy the code afterwards."
+
+```bash
+./bugs/toggle.sh 4 fixed
+git --no-pager diff services/inventory/Dockerfile
 ```
-Save.
+
+**WHY:** "`toggle.sh` applies the prepared fix. `git diff` shows exactly what changed: red lines removed, green lines added. `--no-pager` prints it straight into the terminal."
+
+**SEE:** Red: `COPY . .` and the plain `pip install`. Green: `COPY requirements.txt .` and `RUN --mount=type=cache,target=/root/.cache/pip ... pip install`. (The application code is copied later, in the runtime stage, so it no longer sits in front of the install.)
 
 **SAY:** "Now only `requirements.txt` is copied before the install. I also added a pip cache mount, so even when the requirements do change, downloads come from the cache."
 
-```powershell
+```bash
 docker buildx bake inventory
 ```
 
-**SAY (while it builds):** "This first build with the new layout has to install once. After that the dependency layer stays cached."
+**SAY (while it builds):** "This first build with the new layout has to install once. After that the dependency layer stays cached. Now the same kind of one-line change again:"
 
-**DO:** Go back to `app.py`, change the comment to `# small change 2`. Save.
-
-```powershell
-Measure-Command { docker buildx bake inventory } | Select-Object TotalSeconds
+```bash
+echo "# small change 2" >> services/inventory/app.py
+time docker buildx bake inventory
 ```
 
-**SEE:** About **2.4 seconds**, with the pip step marked `CACHED`.
+**SEE:** About **2.4 seconds** total, with the pip step marked `CACHED`.
 
 **BEFORE vs AFTER:**
 
-| | Rebuild after a 1-line code change |
+| | Rebuild after a 1-line code change (measured) |
 |---|---|
-| Before (code copied before `pip install`) | **14.1 s**, all dependencies reinstalled |
-| After (manifest first + cache mount) | **2.4 s**, dependency layer `CACHED` |
+| Before (code copied before `pip install`) | **~14.1 s**, all dependencies reinstalled |
+| After (manifest first + cache mount) | **~2.4 s**, dependency layer `CACHED` |
 
-**SAY:** "**Earlier**, a one-line change cost us **14 seconds**. **Now** it's **2.4 seconds**, about six times faster. On a team doing hundreds of builds a day in CI, that's hours saved."
+**SAY:** "**Earlier**, a one-line change cost us **[read] seconds**. **Now** it's **[read] seconds**, several times faster. On a team doing hundreds of builds a day in CI, that's hours saved."
 
-**DO:** Delete the `# small change 2` line from `app.py`, save.
+```bash
+git checkout services/inventory/app.py
+```
+
+**WHY:** "`git checkout` on a file throws away my test edits and restores the committed version."
 
 ### 3.5 Multi-architecture build (optional, skip if over time)
 
-```powershell
+```bash
 docker buildx bake orders-multiarch
 ```
 
-**SAY:** "One command builds the Go service for both Intel and ARM: AMD64 servers and ARM machines like Apple Silicon or AWS Graviton. It took about 23 seconds, because Go cross-compiles natively instead of emulating."
+**SAY:** "One command builds the Go service for both ARM and Intel. My Mac is ARM, like AWS Graviton servers. Most cloud servers are still Intel/AMD. Because Go cross-compiles natively, this takes about 20 seconds instead of minutes under emulation."
 
 ---
 
 ## 4. Start the stack (⏱ 11:00 – 14:00)
 
-```powershell
+```bash
 docker compose up -d
 ```
 
@@ -252,7 +303,7 @@ docker compose up -d
 
 **SAY (while it starts, point at the output):** "Watch the order. Compose doesn't start everything at once. Postgres must be **healthy** before the `migrate` container runs. `migrate` must **exit with code 0** before the API starts. That's `depends_on` with `condition: service_completed_successfully`. Plain `depends_on` only waits for a container to **start**, not for the app inside to be **ready**, which is the classic race condition where the API crashes because the database isn't accepting connections yet."
 
-```powershell
+```bash
 docker compose ps -a --format "table {{.Service}}\t{{.Status}}"
 ```
 
@@ -260,7 +311,7 @@ docker compose ps -a --format "table {{.Service}}\t{{.Status}}"
 
 **SEE:** Most services `Up (healthy)`, `migrate` → `Exited (0)`, and **`notifier` → `Restarting (1)`**.
 
-**DO:** Switch to Docker Desktop → **Containers**. Expand **orderflow**.
+**DO:** In Docker Desktop click **Containers**, expand **orderflow**.
 
 **SAY:** "Same view in Docker Desktop. Everything is green except one: the **notifier is in a restart loop**. That's our first production bug."
 
@@ -268,7 +319,11 @@ docker compose ps -a --format "table {{.Service}}\t{{.Status}}"
 
 ## 5. MISTAKE: notifier crash loop, volume permissions (Bug 3) (⏱ 14:00 – 17:30)
 
-```powershell
+**DO:** In Docker Desktop, click the **notifier** container → **Logs** tab.
+
+**SAY:** "I'm opening the notifier's logs in Docker Desktop. Same thing in the terminal:"
+
+```bash
 docker compose logs notifier --tail 5
 ```
 
@@ -278,7 +333,7 @@ docker compose logs notifier --tail 5
 
 **SAY:** "See, here's the mistake: **Permission denied** writing to `/data/outbox`. The notifier checks at startup that it can write, and fails fast. That's on purpose: crashing at startup is better than silently losing the first real notification."
 
-```powershell
+```bash
 docker inspect orderflow-notifier-1 --format "restarts={{.RestartCount}} exit={{.State.ExitCode}} user={{.Config.User}}"
 ```
 
@@ -288,7 +343,7 @@ docker inspect orderflow-notifier-1 --format "restarts={{.RestartCount}} exit={{
 
 **SAY:** "It runs as user **10001**, which is non-root, as it should be. So who owns the directory?"
 
-```powershell
+```bash
 docker run --rm -v orderflow_notifications:/v alpine ls -ldn /v
 ```
 
@@ -296,30 +351,31 @@ docker run --rm -v orderflow_notifications:/v alpine ls -ldn /v
 
 **SEE:** `drwxr-xr-x  2 0  0 ... /v`
 
-**SAY:** "The volume is owned by user **0**, root. When Docker creates a new named volume, it copies the ownership of the directory it's mounted over **in the image**. This image never created `/data/outbox`, so Docker made it as root, and our non-root user can't write to it."
+**SAY:** "The volume is owned by user **0**, root. When Docker creates a new named volume, it copies the ownership of the directory it's mounted over **in the image**. This image never created `/data/outbox`, so Docker made it as root, and our non-root user can't write to it. Our task is to create the directory **in the image**, owned by the app user."
 
-**DO:** Open `services\notifier\Dockerfile`. After the `RUN useradd ...` line add:
-```dockerfile
-RUN mkdir -p /data/outbox && chown 10001:10001 /data/outbox
+```bash
+./bugs/toggle.sh 3 fixed
+git --no-pager diff services/notifier/Dockerfile
 ```
-Save.
 
-**SAY:** "Our task is to create the directory **in the image**, owned by the app user. Then Docker copies that ownership into the volume."
+**SEE:** Green: a two-line comment and `RUN mkdir -p /data/outbox && chown 10001:10001 /data/outbox`
+
+**SAY:** "One line: create the directory and give it to user 10001. Then Docker copies that ownership into the volume."
 
 **WHY not `chmod 777` or running as root:** "Those make the error go away by removing the security. The right fix is to give ownership to exactly the user that needs it."
 
-```powershell
+```bash
 docker compose up -d --build notifier
 ```
 
 **WHY:** "`--build` rebuilds this one service's image before recreating it. The rest of the stack keeps running."
 
-```powershell
+```bash
 docker run --rm -v orderflow_notifications:/v alpine ls -ldn /v
 docker compose ps notifier
 ```
 
-**SEE:** `10001 10001`, and the notifier is `Up (healthy)`.
+**SEE:** `10001 10001`, and the notifier is `Up (healthy)` (wait a few seconds and repeat `ps` if it still says `starting`).
 
 **BEFORE vs AFTER:**
 
@@ -334,7 +390,7 @@ docker compose ps notifier
 
 ## 6. Using the app + distributed tracing (⏱ 17:30 – 21:00)
 
-**DO:** Open the browser, go to **http://localhost:8080**.
+**DO:** Open **Chrome**, go to **http://localhost:8080**.
 
 **SAY:** "This is the OrderFlow dashboard, served by Nginx behind Traefik. I'll place an order."
 
@@ -342,7 +398,11 @@ docker compose ps notifier
 
 **SAY:** "Each order goes from PENDING to RESERVED to CONFIRMED in about a second, through five services. Some are REJECTED: the monitor has only 5 in stock, on purpose. Some show PAYMENT_FAILED, because the payment simulator declines 10% of cards."
 
-**DO:** Open a new tab: **http://rabbitmq.localhost:8080** (login `orderflow` / `change-me-rabbit`). Click **Queues and Streams**.
+**DO:** Back in Docker Desktop: **Volumes** → **orderflow_notifications** → **Stored data**.
+
+**SAY:** "And here in Docker Desktop I can browse the notifier's volume: one JSON file per notification. That's the volume that was broken a minute ago."
+
+**DO:** In Chrome, new tab: **http://rabbitmq.localhost:8080** (login `orderflow` / `change-me-rabbit`). Click **Queues and Streams**.
 
 **SAY:** "This is RabbitMQ's management UI, routed by Traefik on a hostname. Each service has its own durable queue. Messages are acknowledged only **after** processing succeeds, so a crash means redelivery, not data loss."
 
@@ -356,9 +416,11 @@ docker compose ps notifier
 
 ## 7. MISTAKE: slow shutdowns, PID 1 and signals (Bug 1) (⏱ 21:00 – 24:00)
 
+**DO:** Switch back to Docker Desktop.
+
 **SAY:** "Next bug. Every deploy of the payment service felt slow. Let's measure how long it takes to stop."
 
-```powershell
+```bash
 docker compose exec payment ps -o pid,user,args
 ```
 
@@ -366,78 +428,80 @@ docker compose exec payment ps -o pid,user,args
 
 **SEE:** `1 node node server.js`
 
-```powershell
-Measure-Command { docker compose stop payment } | Select-Object TotalSeconds
+```bash
+time docker compose stop payment
 docker inspect orderflow-payment-1 --format "exit={{.State.ExitCode}}"
 ```
 
-**SEE:** About **10.8 seconds**, `exit=137`.
+**SEE:** About **10.8 seconds** total, `exit=137`.
 
-**SAY:** "See, here's the mistake. It took **10.8 seconds** and the exit code is **137**. 137 is 128 plus 9, meaning the process was killed with **SIGKILL**. Here's what happened: `docker stop` sends SIGTERM and waits 10 seconds. Node ignored SIGTERM, so Docker had to kill it. Any payment in progress at that moment would just be cut off."
+**SAY:** "See, here's the mistake. It took **[read] seconds** and the exit code is **137**. 137 is 128 plus 9, meaning the process was killed with **SIGKILL**. Here's what happened: `docker stop` sends SIGTERM and waits 10 seconds. Node ignored SIGTERM, so Docker had to kill it. Any payment in progress at that moment would just be cut off."
 
-**SAY:** "Why did node ignore it? Because it's **PID 1**. Linux doesn't apply the default 'terminate' action to PID 1. A signal is only handled if the process explicitly registers a handler. Someone removed our handler."
+**SAY:** "Why did node ignore it? Because it's **PID 1**. Linux doesn't apply the default 'terminate' action to PID 1. A signal is only handled if the process explicitly registers a handler. Someone removed our handler. Our task is to register it again."
 
-**DO:** Open `services\payment\server.js`, scroll to the `shutdown` function near the bottom. Point out it exists but is never registered. Right after the closing `}` of `shutdown`, add:
-```js
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
-  process.on('SIGINT', () => shutdown('SIGINT'));
+```bash
+./bugs/toggle.sh 1 fixed
+git --no-pager diff services/payment/server.js
 ```
-Save.
 
-**SAY:** "Our task is to register the handler. On SIGTERM it stops taking new messages, waits for in-flight payments to finish, flushes the traces, and exits cleanly."
+**SEE:** Two green lines: `process.on('SIGTERM', () => shutdown('SIGTERM'));` and the same for `SIGINT`.
+
+**SAY:** "The `shutdown` function already existed, it just was never wired up. On SIGTERM it now stops taking new messages, waits for in-flight payments to finish, flushes the traces, and exits cleanly."
 
 **WHY not just `init: true`:** "Adding `init: true` puts `tini` in front as PID 1, and node would die instantly on SIGTERM. That's faster, but it kills in-flight payments mid-way. The handler gives a **graceful drain**. In compose, the other services use `init: true`, and payment deliberately sets `init: false` because it handles signals itself."
 
-```powershell
+```bash
 docker compose up -d --build payment
-Measure-Command { docker compose stop payment } | Select-Object TotalSeconds
+time docker compose stop payment
 docker inspect orderflow-payment-1 --format "exit={{.State.ExitCode}}"
 docker compose logs payment --tail 3
 docker compose start payment
 ```
 
-**SEE:** About **0.6 seconds**, `exit=0`, logs show `SIGTERM received, draining` → `shutdown complete`.
+**SEE:** About **0.6 seconds** total, `exit=0`, logs show `SIGTERM received, draining` → `shutdown complete`.
 
 **BEFORE vs AFTER:**
 
-| | Stop time | Exit code | Meaning |
+| | Stop time (measured) | Exit code | Meaning |
 |---|---|---|---|
-| Before | **10.8 s** | **137** | Killed with SIGKILL, in-flight work lost |
-| After | **0.6 s** | **0** | Graceful drain, clean exit |
+| Before | **~10.8 s** | **137** | Killed with SIGKILL, in-flight work lost |
+| After | **~0.6 s** | **0** | Graceful drain, clean exit |
 
-**SAY:** "**Earlier**, stopping took **10.8 seconds** and ended in a SIGKILL. **Now** it's **0.6 seconds** with a clean exit code 0. That's 18 times faster, and no lost payments."
+**SAY:** "**Earlier**, stopping took **[read] seconds** and ended in a SIGKILL. **Now** it's **[read] seconds** with a clean exit code 0. Much faster, and no lost payments."
 
 ---
 
 ## 8. MISTAKE: scaling doesn't work, DNS caching (Bug 2) (⏱ 24:00 – 27:30)
 
-**DO:** Go back to the dashboard tab (localhost:8080). Point at the **Payment stats** panel.
+**DO:** Go to the dashboard tab in Chrome (localhost:8080). Point at the **Payment stats** panel. Then back to Docker Desktop.
 
-```powershell
-curl.exe -s http://localhost:8080/api/payments/stats
+```bash
+curl -s http://localhost:8080/api/payments/stats
 ```
 
-**WHY:** "`curl.exe`, not `curl`: in Windows PowerShell, `curl` is an alias for `Invoke-WebRequest`. The `.exe` forces the real curl."
+**WHY:** "`curl -s` makes one HTTP request silently, without a progress bar, so I see only the response."
 
 **SEE:** Either **`502 Bad Gateway`** or a single hostname.
 
 **SAY:** "We just redeployed payment, so it got a **new IP address**, and now the dashboard's proxy returns a **502**. Let's also scale payment to three replicas, which should spread the load."
 
-```powershell
+```bash
 docker compose up -d --no-deps --scale payment=3 payment
 ```
 
 **WHY:** "`--scale` runs three replicas of the same service. `--no-deps` stops compose from touching the services this one depends on."
 
-```powershell
-1..6 | ForEach-Object { curl.exe -s http://localhost:8080/api/payments/stats; "" }
+```bash
+for i in 1 2 3 4 5 6; do curl -s http://localhost:8080/api/payments/stats; echo; done
 ```
+
+**WHY:** "A small shell loop: six requests in a row, each on its own line."
 
 **SEE:** Still 502, or the **same hostname six times**.
 
 **SAY:** "See, here's the mistake. Three replicas are running, but traffic still goes to one dead or single address. Let me ask Docker's DNS what it knows:"
 
-```powershell
+```bash
 docker compose exec dashboard nslookup payment 127.0.0.11
 ```
 
@@ -445,35 +509,29 @@ docker compose exec dashboard nslookup payment 127.0.0.11
 
 **SEE:** **Three** IP addresses.
 
-**SAY:** "Docker DNS correctly returns **three** IPs. The problem is Nginx: when the upstream is written as a fixed hostname, Nginx resolves it **once at startup** and caches that IP forever. It never sees new replicas, and when a container is replaced it keeps sending traffic to a dead IP."
+**SAY:** "Docker DNS correctly returns **three** IPs. The problem is Nginx: when the upstream is written as a fixed hostname, Nginx resolves it **once at startup** and caches that IP forever. It never sees new replicas, and when a container is replaced it keeps sending traffic to a dead IP. Our task is to make Nginx resolve the name again at request time."
 
-**DO:** Open `services\dashboard\nginx.conf`. Replace the `/api/payments/` block body:
-```nginx
-        proxy_pass http://payment:3000/;
+```bash
+./bugs/toggle.sh 2 fixed
+git --no-pager diff services/dashboard/nginx.conf
 ```
-with:
-```nginx
-        resolver 127.0.0.11 valid=5s ipv6=off;
-        set $payment_upstream payment:3000;
-        rewrite ^/api/payments/(.*)$ /$1 break;
-        proxy_pass http://$payment_upstream;
-```
-Save.
 
-**SAY:** "Our task is to make Nginx re-resolve. When `proxy_pass` uses a **variable**, Nginx resolves at request time through the `resolver`, Docker's DNS, and caches the answer for only 5 seconds. Now it picks up every replica and spreads requests across them."
+**SEE:** Red: `proxy_pass http://payment:3000/;`. Green: `resolver 127.0.0.11 valid=5s ipv6=off;`, `set $payment_upstream payment:3000;`, a `rewrite`, and `proxy_pass http://$payment_upstream;`.
 
-```powershell
+**SAY:** "When `proxy_pass` uses a **variable**, Nginx resolves it at request time through the `resolver`, which is Docker's DNS, and caches the answer for only 5 seconds. Now it picks up every replica and spreads requests across them."
+
+```bash
 docker compose up -d --no-deps --build dashboard
 ```
 
 **SAY:** "I'll wait a few seconds for the dashboard to become **healthy**, because Traefik only routes to healthy containers."
 
-```powershell
+```bash
 docker compose ps dashboard
-1..6 | ForEach-Object { curl.exe -s http://localhost:8080/api/payments/stats; "" }
+for i in 1 2 3 4 5 6; do curl -s http://localhost:8080/api/payments/stats; echo; done
 ```
 
-**SEE:** `Up (healthy)`, then **three different hostnames** rotating.
+**SEE:** `Up (healthy)`, then **three different hostnames** rotating. (If you get 404, the dashboard is still `starting`. Wait 5 seconds and repeat.)
 
 **BEFORE vs AFTER:**
 
@@ -484,7 +542,9 @@ docker compose ps dashboard
 
 **SAY:** "**Earlier**, scaling did nothing and a redeploy caused 502s. **Now** requests rotate across all three replicas. In the dashboard, the Payment stats panel now lists three hostnames."
 
-```powershell
+**DO:** Show the dashboard tab in Chrome (three hostnames), then back to Docker Desktop → **Containers**: three `payment` containers.
+
+```bash
 docker compose up -d --no-deps --scale payment=1 payment
 ```
 
@@ -494,7 +554,7 @@ docker compose up -d --no-deps --scale payment=1 payment
 
 ## 9. Security and isolation (⏱ 27:30 – 31:00)
 
-```powershell
+```bash
 docker inspect orderflow-inventory-1 --format "readonly={{.HostConfig.ReadonlyRootfs}} capDrop={{.HostConfig.CapDrop}} user={{.Config.User}} init={{.HostConfig.Init}} memLimit={{.HostConfig.Memory}}"
 ```
 
@@ -502,7 +562,11 @@ docker inspect orderflow-inventory-1 --format "readonly={{.HostConfig.ReadonlyRo
 
 **SAY:** "This is the hardening baseline from the YAML anchor, applied for real: read-only root filesystem, all capabilities dropped, non-root user, an init process, and a 96 MB memory limit."
 
-```powershell
+**DO:** Docker Desktop → **Containers** → click **inventory** → **Stats** tab.
+
+**SAY:** "And Docker Desktop shows live memory usage against that 96 MB limit."
+
+```bash
 docker compose exec inventory touch /app/hack
 ```
 
@@ -510,7 +574,7 @@ docker compose exec inventory touch /app/hack
 
 **SAY:** "Even if an attacker gets code execution, they **can't modify the application files**."
 
-```powershell
+```bash
 docker compose exec inventory python -c "import urllib.request; urllib.request.urlopen('https://example.com', timeout=3)"
 ```
 
@@ -518,19 +582,19 @@ docker compose exec inventory python -c "import urllib.request; urllib.request.u
 
 **SAY:** "The backend network is `internal`, so this container **cannot reach the internet** at all. Even compromised code can't send data out or download a second-stage payload."
 
-```powershell
+```bash
 docker port orderflow-postgres-1
 ```
 
 **SEE:** Empty output.
 
-**SAY:** "And Postgres publishes **no ports**. It's unreachable from my machine. Only Traefik is exposed."
+**SAY:** "And Postgres publishes **no ports**. It's unreachable from my Mac. Only Traefik is exposed."
 
-**WHY `docker port` and not a port scan:** "I'm asking Docker directly what this container publishes. A port test on localhost can be fooled by something else on the host; I actually have a local Postgres installed on this machine that listens on 5432."
+**WHY `docker port` and not a port scan:** "I'm asking Docker directly what this container publishes. A port test on localhost can be fooled by something else running on the host, like a local Postgres install."
 
 ### Debugging a container without a shell
 
-```powershell
+```bash
 docker compose exec orders sh
 ```
 
@@ -538,7 +602,7 @@ docker compose exec orders sh
 
 **SAY:** "The Go API is distroless, so there's no shell to exec into. Good for security, but how do I debug it? With `docker debug`:"
 
-```powershell
+```bash
 docker debug orderflow-orders-1
 ```
 
@@ -550,7 +614,7 @@ docker debug orderflow-orders-1
 
 ### Supply-chain scan with Docker Scout
 
-```powershell
+```bash
 docker scout quickview orderflow/orders:naive
 docker scout quickview orderflow/orders:v1
 ```
@@ -565,23 +629,24 @@ docker scout quickview orderflow/orders:v1
 
 ## 10. Zero-downtime rolling update (⏱ 31:00 – 34:00)
 
-**DO:** In VS Code's terminal panel, click the **split terminal** icon (or **Ctrl+Shift+5**).
+**DO:** Open a **second terminal**: in the Docker Desktop terminal panel click **+** (new terminal tab). If your Docker Desktop version has no **+**, press **Cmd + Space**, open **Terminal**, and place it next to Docker Desktop.
 
-**SAY:** "Now a deployment. In the right terminal I'll send about ten requests per second to the API and count failures. In the left one I'll roll out version 2."
+**SAY:** "Now a deployment. In the second terminal I'll send about ten requests per second to the API and count failures. In the first one I'll roll out version 2."
 
-**DO (right terminal):**
-```powershell
-.\scripts\traffic.ps1 -Seconds 50
+**DO (second terminal):**
+```bash
+cd ~/orderflow
+./scripts/traffic.sh 50
 ```
 
-**DO (left terminal, immediately):**
-```powershell
-.\scripts\rolling-update.ps1 -Version v2
+**DO (first terminal, immediately):**
+```bash
+./scripts/rolling-update.sh v2
 ```
 
-**SAY (while it runs, open `scripts\rolling-update.ps1` if time allows):** "The script builds the v2 image, starts v2 containers **next to** v1, waits until Docker reports them **healthy**, because Traefik only routes to healthy containers, and then gracefully stops v1. If v2 never becomes healthy, it **rolls back** automatically."
+**SAY (while it runs):** "The script builds the v2 image, starts v2 containers **next to** v1, waits until Docker reports them **healthy**, because Traefik only routes to healthy containers, and then gracefully stops v1. If v2 never becomes healthy, it **rolls back** automatically."
 
-**SEE:** In the right terminal, versions shift from `v1=...` to `v2=...` and the result is **`0 failed`**. The dashboard badge in the browser switches to `api v2`.
+**SEE:** In the traffic terminal, versions shift from `v1=...` to `v2=...` and the last line is **`RESULT: ... requests, 0 failed`**. In Docker Desktop → Containers you briefly see two `orders` containers. The dashboard badge in Chrome switches to `api v2`.
 
 **SAY:** "**Zero** failed requests while the version changed underneath."
 
@@ -591,13 +656,13 @@ docker scout quickview orderflow/orders:v1
 
 ## 11. Monitoring (optional, skip if over 36 min) (⏱ 34:00 – 35:30)
 
-```powershell
+```bash
 docker compose --profile monitoring up -d
 ```
 
 **WHY:** "Prometheus and Grafana are in a compose **profile**, so they only start when I ask for them. Developers who don't need monitoring don't pay for it in RAM."
 
-**DO:** Open **http://grafana.localhost:8080** → Dashboards → OrderFlow → **OrderFlow overview**. Click **Place 20 random orders** in the dashboard tab and come back.
+**DO:** In Chrome open **http://grafana.localhost:8080** → Dashboards → OrderFlow → **OrderFlow overview**. Click **Place 20 random orders** in the dashboard tab and come back.
 
 **SAY:** "Orders per second, payments by result, API latency p95, and Traefik status codes. Prometheus finds the replicas through **Docker DNS service discovery**, so a scaled service is scraped per-replica with no config change."
 
@@ -605,22 +670,26 @@ docker compose --profile monitoring up -d
 
 ## 12. Wrap-up (⏱ 35:30 – 36:30)
 
-```powershell
+```bash
 docker compose --profile monitoring down
 ```
 
 **WHY not `down -v`:** "`down` removes containers and networks but **keeps volumes**, so my data survives. `down -v` would delete the database, which is fine for a reset but dangerous out of habit."
 
+**DO:** Docker Desktop → **Containers**: empty again. **Volumes**: still there.
+
 **SAY:** "To recap what we fixed today:"
 
 | Problem | Before | After |
 |---|---|---|
-| Image size (Go API) | 1.88 GB, root, compiler included | 30.5 MB, non-root, no shell |
-| Rebuild after 1-line change | 14.1 s | 2.4 s |
+| Image size (Go API) | ~1.9 GB, root, compiler included | ~30 MB, non-root, no shell |
+| Rebuild after 1-line change | ~14 s | ~2.4 s |
 | Notifier volume permissions | crash loop, owner root | healthy, owner 10001 |
-| Payment shutdown | 10.8 s, SIGKILL (137) | 0.6 s, clean exit (0) |
+| Payment shutdown | ~10.8 s, SIGKILL (137) | ~0.6 s, clean exit (0) |
 | Scaling behind Nginx | 502 / one replica | all 3 replicas |
-| Rolling deploy | 1 failed of 392 | 0 failed of 451 |
+| Rolling deploy | 1 failed of 392 | 0 failed |
+
+(Replace the numbers with the ones you got on camera.)
 
 **SAY:** "Multi-stage builds, BuildKit caching, Bake, compose health-gated startup, network isolation, secrets, hardening, distributed tracing, and zero-downtime deploys. That's how I run containers in production. Thanks for watching."
 
@@ -630,24 +699,21 @@ docker compose --profile monitoring down
 
 ## After recording: reset for another take
 
-```powershell
-docker compose --profile monitoring down -v --remove-orphans
-.\bugs\toggle.ps1 -Bug all -State broken
-(Get-Content .env) -replace '^ORDERS_VERSION=.*','ORDERS_VERSION=v1' | Set-Content .env -Encoding ascii
-docker buildx bake
+Run the **"Before every take"** block from section 0.
+
+If something goes wrong mid-recording, every fix can also be applied on its own:
+
+```bash
+./bugs/toggle.sh 3 fixed
 ```
 
-If a live fix goes wrong during recording, apply it from the prepared version and keep going:
-
-```powershell
-.\bugs\toggle.ps1 -Bug 3 -State fixed   # 1 = signals, 2 = DNS, 3 = volume, 4 = build cache
-```
+(1 = signals, 2 = DNS, 3 = volume, 4 = build cache)
 
 ## Time budget summary
 
 | # | Section | Budget |
 |---|---|---|
-| 1 | Intro + opening tools | 2:30 |
+| 1 | Intro + opening the tools | 2:30 |
 | 2 | Architecture tour | 2:30 |
 | 3 | Images, size, Bug 4, multi-arch | 6:00 |
 | 4 | Start the stack | 3:00 |

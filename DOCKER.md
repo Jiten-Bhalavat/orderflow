@@ -227,7 +227,7 @@ Prometheus and Grafana use `profiles: [monitoring]`. They start only with `docke
 
 ---
 
-## 7. Zero-downtime rolling update (`scripts/rolling-update.ps1`)
+## 7. Zero-downtime rolling update (`scripts/rolling-update.sh`)
 
 1. `docker buildx bake orders` with `ORDERS_VERSION=v2`
 2. `docker compose up -d --no-deps --no-recreate --scale orders=2 orders` starts v2 **next to** v1
@@ -238,7 +238,7 @@ Prometheus and Grafana use `profiles: [monitoring]`. They start only with `docke
    - `http.Server.Shutdown` finishes in-flight requests → exit 0
 5. Persist `ORDERS_VERSION=v2` in `.env`, so a later plain `docker compose up -d` doesn't silently roll back
 
-**Measured with `scripts/traffic.ps1` (~10 req/s):**
+**Measured with `scripts/traffic.sh` (~10 req/s):**
 
 | Version | Result |
 |---|---|
@@ -249,7 +249,7 @@ Prometheus and Grafana use `profiles: [monitoring]`. They start only with `docke
 
 ## 8. The four planted bugs
 
-All four start **broken**. `bugs/toggle.ps1 -Bug <n|all> -State <broken|fixed>` swaps the files. `bugs/<n>-*/broken` and `bugs/<n>-*/fixed` hold both versions.
+All four start **broken**. `./bugs/toggle.sh <1-4|all> <broken|fixed>` swaps the files. `bugs/<n>-*/broken` and `bugs/<n>-*/fixed` hold both versions.
 
 ### Bug 1: PID 1 ignores SIGTERM (`services/payment/server.js`)
 
@@ -302,9 +302,8 @@ These weren't planted. They happened, and they're worth mentioning on camera.
 |---|---|---|
 | Traefik returned **404 for every route** | Docker Engine **29** removed old API versions; Traefik **v3.1** negotiated starting at `/v1.24` → socket proxy returned 400 | Upgraded to **Traefik v3.6** |
 | Rolling update had **1 failed request** | Traefik learns about a stopping container only when it exits | Pre-stop drain + active health check (§7) |
-| Port 5432 "open" on localhost | A **Windows-native Postgres** install, not the container | Use `docker port <container>` to check what a container publishes |
-| PowerShell 5.1 scripts aborted on `docker pull` | Docker writes progress to stderr; with `$ErrorActionPreference='Stop'` PS 5.1 treats that as an error | Check `$LASTEXITCODE` instead |
-| `Invoke-WebRequest http://jaeger.localhost` fails | .NET doesn't resolve `*.localhost`; browsers and curl do | Use the browser or `curl.exe` for `*.localhost` URLs |
+| Port 5432 "open" on localhost | A **Postgres installed directly on the host**, not the container | Use `docker port <container>` to check what a container publishes |
+| `http://jaeger.localhost` doesn't open in some tools | Not every resolver maps `*.localhost` to 127.0.0.1; Chrome and curl do | Use Chrome (or curl) for `*.localhost` URLs |
 | New dashboard container got **404 from Traefik** for a few seconds | Health status `starting`; Traefik routes only to `healthy` | Wait for `(healthy)` in `docker compose ps` |
 
 ---
@@ -325,7 +324,7 @@ These weren't planted. They happened, and they're worth mentioning on camera.
 
 ## 11. Command cheat sheet
 
-```powershell
+```bash
 # lifecycle
 docker compose up -d                              # start core stack
 docker compose --profile monitoring up -d         # + Prometheus/Grafana
@@ -355,8 +354,8 @@ docker run --rm -v <volume>:/v alpine ls -ln /v   # inspect a volume
 
 # scale / deploy
 docker compose up -d --no-deps --scale payment=3 payment
-.\scripts\rolling-update.ps1 -Version v2
-.\scripts\traffic.ps1 -Seconds 60
+./scripts/rolling-update.sh v2
+./scripts/traffic.sh 60
 
 # security
 docker scout quickview <image>

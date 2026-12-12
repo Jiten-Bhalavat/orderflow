@@ -11,14 +11,19 @@ Browser ─► Traefik ─► Go API ──tx──► Postgres (orders + outbox
              every hop traced with OpenTelemetry ─► Jaeger
 ```
 
-## Quick start (Windows, Docker Desktop)
+## Quick start (macOS, Docker Desktop)
 
-```powershell
-.\scripts\bootstrap.ps1          # .env, secret, lockfiles, image pulls (needs only Docker)
-docker buildx bake               # build all images in parallel
-docker compose up -d             # start
-start http://localhost:8080
+```bash
+git clone https://github.com/Jiten-Bhalavat/orderflow.git ~/orderflow
+cd ~/orderflow
+chmod +x scripts/*.sh bugs/toggle.sh
+./scripts/bootstrap.sh
+docker buildx bake
+docker compose up -d
+open http://localhost:8080
 ```
+
+`bootstrap.sh` creates `.env` and the DB password secret and pre-pulls base images. `bake` builds all images in parallel.
 
 ## Files
 
@@ -30,6 +35,6 @@ start http://localhost:8080
 | `compose.dev.yaml` | Dev overlay for `docker compose watch` |
 | `docker-bake.hcl` | Parallel / multi-arch builds |
 | `services/*` | Source code and Dockerfiles |
-| `bugs/` | Four planted production bugs (`toggle.ps1 -Bug all -State broken`, or `-State fixed`) |
+| `bugs/` | Four planted production bugs (`./bugs/toggle.sh all broken`, or `./bugs/toggle.sh 2 fixed`) |
 | `scripts/` | bootstrap, load generator, traffic checker, rolling update |
 | `monitoring/` | Prometheus config, Grafana provisioning |
