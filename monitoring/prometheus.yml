@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  # DNS service discovery: Docker's DNS returns one A record per replica,
+  # so scaled containers are scraped individually and automatically.
+  - job_name: orders
+    dns_sd_configs:
+      - names: [orders]
+        type: A
+        port: 8080
+        refresh_interval: 10s
+
+  - job_name: payment
+    dns_sd_configs:
+      - names: [payment]
+        type: A
+        port: 3000
+        refresh_interval: 10s
+
+  - job_name: traefik
+    static_configs:
+      - targets: ["traefik:8082"]

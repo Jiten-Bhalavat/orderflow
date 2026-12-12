@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrderFlow</title>
+<style>
+  :root { --bg:#0f1419; --panel:#182029; --line:#26313d; --text:#e6edf3; --muted:#8b98a5; --accent:#3b82f6;
+          --ok:#22c55e; --warn:#eab308; --bad:#ef4444; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:12px; padding:16px 24px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0; }
+  .badge { font:12px ui-monospace, monospace; padding:2px 8px; border-radius:999px; background:var(--panel); border:1px solid var(--line); color:var(--muted); }
+  main { display:grid; grid-template-columns: 320px 1fr; gap:16px; padding:16px 24px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:16px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 12px; }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  input, select, button { width:100%; padding:8px 10px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--text); font:inherit; }
+  button { background:var(--accent); border:0; margin-top:14px; cursor:pointer; font-weight:600; }
+  button.secondary { background:transparent; border:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { font-size:12px; color:var(--muted); font-weight:500; }
+  td.mono, .mono { font-family: ui-monospace, monospace; font-size:12px; }
+  .status { font-weight:600; font-size:12px; }
+  .PENDING, .RESERVED { color:var(--warn); } .CONFIRMED { color:var(--ok); } .REJECTED, .PAYMENT_FAILED { color:var(--bad); }
+  #replicas div { display:flex; justify-content:space-between; padding:4px 0; border-bottom:1px solid var(--line); }
+  #msg { margin-top:8px; font-size:12px; color:var(--muted); min-height:18px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>OrderFlow</h1>
+  <span class="badge" id="version">api: …</span>
+  <span class="badge">Traefik → Go API → Postgres outbox → RabbitMQ → Python / Node workers</span>
+</header>
+<main>
+  <div>
+    <section>
+      <h2>Place an order</h2>
+      <form id="order-form">
+        <label for="sku">Product</label>
+        <select id="sku">
+          <option value="KB-101">KB-101 · Mechanical keyboard</option>
+          <option value="MS-202">MS-202 · Wireless mouse</option>
+          <option value="MN-303">MN-303 · 4K monitor (low stock)</option>
+        </select>
+        <label for="qty">Quantity</label>
+        <input id="qty" type="number" min="1" value="1">
+        <label for="email">Email</label>
+        <input id="email" type="email" value="demo@example.com">
+        <button type="submit">Place order</button>
+        <button type="button" class="secondary" id="burst">Place 20 random orders</button>
+        <div id="msg"></div>
+      </form>
+    </section>
+    <section style="margin-top:16px">
+      <h2>Payment stats (via nginx → payment)</h2>
+      <div id="replicas" class="mono">…</div>
+    </section>
+  </div>
+  <section>
+    <h2>Latest orders</h2>
+    <table>
+      <thead><tr><th>Order</th><th>SKU</th><th>Qty</th><th>Status</th><th>Created</th></tr></thead>
+      <tbody id="orders"></tbody>
+    </table>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const SKUS = ['KB-101', 'MS-202', 'MN-303'];
+
+async function placeOrder(sku, quantity, email) {
+  const res = await fetch('/api/orders', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sku, quantity, email }),
+  });
+  if (!res.ok) throw new Error((await res.json()).error || res.statusText);
+  return res.json();
+}
+
+$('order-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const o = await placeOrder($('sku').value, Number($('qty').value), $('email').value);
+    $('msg').textContent = `Order ${o.id.slice(0, 8)} accepted`;
+  } catch (err) { $('msg').textContent = `Error: ${err.message}`; }
+  refresh();
+});
+
+$('burst').addEventListener('click', async () => {
+  await Promise.all(Array.from({ length: 20 }, () =>
+    placeOrder(SKUS[Math.floor(Math.random() * 3)], 1 + Math.floor(Math.random() * 2), 'burst@example.com').catch(() => {})));
+  $('msg').textContent = '20 orders sent';
+  refresh();
+});
+
+// Every replica answers /stats with its own hostname; we remember each one we see.
+const seen = {};
+async function refresh() {
+  fetch('/api/orders').then(r => r.json()).then(rows => {
+    $('orders').innerHTML = rows.map(o => `<tr>
+      <td class="mono">${o.id.slice(0, 8)}</td><td>${o.sku}</td><td>${o.quantity}</td>
+      <td class="status ${o.status}">${o.status}</td>
+      <td class="mono">${new Date(o.created_at).toLocaleTimeString()}</td></tr>`).join('');
+  }).catch(() => {});
+  fetch('/api/orders/version').then(r => r.json())
+    .then(v => { $('version').textContent = `api ${v.version} @ ${v.hostname}`; }).catch(() => {});
+  fetch('/api/payments/stats').then(r => r.json()).then(s => {
+    seen[s.hostname] = s.processed;
+    $('replicas').innerHTML = Object.entries(seen)
+      .map(([h, n]) => `<div><span>${h}</span><span>${n} processed</span></div>`).join('');
+  }).catch(() => {});
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

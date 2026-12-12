@@ -1,0 +1,357 @@
+﻿# OrderFlow: event-driven order pipeline
+#
+#   docker compose up -d                          # core stack
+#   docker compose --profile monitoring up -d     # + Prometheus & Grafana
+#
+# Entry points (via Traefik on http://localhost:8080):
+#   localhost:8080            dashboard + API
+#   jaeger.localhost:8080     distributed traces
+#   rabbitmq.localhost:8080   broker UI
+#   traefik.localhost:8080    proxy dashboard
+#   grafana.localhost:8080    metrics (monitoring profile)
+
+name: orderflow
+
+# ---------------------------------------------------------------------------
+# Reusable fragments (YAML anchors). Compose ignores top-level keys starting with x-.
+# ---------------------------------------------------------------------------
+x-hardened: &hardened
+  init: true                              # tiny init (tini) as PID 1: forwards signals, reaps zombies
+  read_only: true                         # immutable root filesystem
+  tmpfs: [/tmp]                           # the only writable scratch space
+  cap_drop: [ALL]                         # no Linux capabilities at all
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }   # logs can't fill the disk
+
+x-db-env: &db-env
+  DB_HOST: postgres
+  DB_USER: orderflow
+  DB_NAME: orderflow
+  DB_PASSWORD_FILE: /run/secrets/db_password      # a Docker secret, not an env var
+
+x-amqp-env: &amqp-env
+  AMQP_URL: amqp://${RABBITMQ_USER:?set RABBITMQ_USER in .env}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}@rabbitmq:5672/
+
+x-otel-env: &otel-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+
+x-orders-build: &orders-build
+  context: ./services/orders
+  args:
+    VERSION: ${ORDERS_VERSION:-v1}
+
+x-worker-healthcheck: &worker-healthcheck
+  # Workers have no HTTP port, so they touch /tmp/heartbeat on every loop and we check its age.
+  test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime('/tmp/heartbeat') < 30 else 1)"]
+  interval: 10s
+  timeout: 3s
+  retries: 3
+  start_period: 20s
+
+services:
+  # ---------------------------------------------------------------- edge ----
+  socket-proxy:
+    # Traefik needs the Docker API to discover containers. Mounting docker.sock into an
+    # internet-facing proxy is effectively root on the host, so it only gets a read-only,
+    # filtered proxy on an internal network.
+    image: tecnativa/docker-socket-proxy:latest
+    environment:
+      CONTAINERS: 1
+      EVENTS: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [socket]
+    restart: unless-stopped
+
+  traefik:
+    image: traefik:v3.6
+    # Static config through env vars (not CLI flags) so `traefik healthcheck` sees it too.
+    environment:
+      TRAEFIK_PROVIDERS_DOCKER: "true"
+      TRAEFIK_PROVIDERS_DOCKER_ENDPOINT: tcp://socket-proxy:2375
+      TRAEFIK_PROVIDERS_DOCKER_EXPOSEDBYDEFAULT: "false"
+      TRAEFIK_PROVIDERS_DOCKER_NETWORK: orderflow_edge
+      TRAEFIK_ENTRYPOINTS_WEB_ADDRESS: ":8000"
+      TRAEFIK_ENTRYPOINTS_WEB_ASDEFAULT: "true"     # routers attach to :8000 only, never to :8082
+      TRAEFIK_ENTRYPOINTS_METRICS_ADDRESS: ":8082"
+      TRAEFIK_METRICS_PROMETHEUS_ENTRYPOINT: metrics
+      TRAEFIK_API_DASHBOARD: "true"
+      TRAEFIK_PING: "true"
+      TRAEFIK_ACCESSLOG: "true"
+    ports:
+      - "${HTTP_PORT:-8080}:8000"          # the ONLY application port published to the host
+    depends_on: [socket-proxy]
+    networks: [edge, ops, socket]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.traefik.rule: Host(`traefik.localhost`)
+      traefik.http.routers.traefik.service: api@internal
+
+  # ------------------------------------------------------- infrastructure ----
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: orderflow
+      POSTGRES_DB: orderflow
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [backend]
+    shm_size: 128mb
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orderflow -d orderflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    networks: [backend]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    hostname: rabbitmq                     # RabbitMQ keys its data dir on the hostname
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    networks: [backend, ops]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: orderflow_ops
+      traefik.http.routers.rabbitmq.rule: Host(`rabbitmq.localhost`)
+      traefik.http.services.rabbitmq.loadbalancer.server.port: "15672"
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.62.0
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    networks: [backend, ops]
+    restart: unless-stopped
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: orderflow_ops
+      traefik.http.routers.jaeger.rule: Host(`jaeger.localhost`)
+      traefik.http.services.jaeger.loadbalancer.server.port: "16686"
+
+  # ---------------------------------------------------------- application ----
+  migrate:
+    # Same image as the API, different command. Runs once and exits.
+    <<: *hardened
+    image: orderflow/orders:${ORDERS_VERSION:-v1}
+    build: *orders-build
+    command: ["migrate"]
+    restart: "no"
+    environment: *db-env
+    secrets: [db_password]
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
+  orders:
+    <<: *hardened
+    image: orderflow/orders:${ORDERS_VERSION:-v1}
+    build: *orders-build
+    command: ["api"]
+    environment:
+      <<: [*db-env, *amqp-env, *otel-env]
+      OTEL_SERVICE_NAME: orders-api
+    secrets: [db_password]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+    networks: [edge, backend]
+    stop_grace_period: 15s
+    deploy:
+      resources:
+        limits: { cpus: "0.50", memory: 128M }
+    healthcheck:
+      test: ["CMD", "/orders", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.orders.rule: PathPrefix(`/api/orders`)
+      traefik.http.routers.orders.middlewares: orders-retry
+      traefik.http.middlewares.orders-retry.retry.attempts: "3"
+      traefik.http.services.orders.loadbalancer.server.port: "8080"
+      # Active health check: a draining replica leaves rotation within ~1s.
+      traefik.http.services.orders.loadbalancer.healthcheck.path: /healthz
+      traefik.http.services.orders.loadbalancer.healthcheck.interval: 1s
+      traefik.http.services.orders.loadbalancer.healthcheck.timeout: 1s
+
+  relay:
+    <<: *hardened
+    image: orderflow/orders:${ORDERS_VERSION:-v1}
+    build: *orders-build
+    command: ["relay"]
+    environment:
+      <<: [*db-env, *amqp-env, *otel-env]
+      OTEL_SERVICE_NAME: outbox-relay
+    secrets: [db_password]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      rabbitmq: { condition: service_healthy }
+    networks: [backend]
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 64M }
+
+  inventory:
+    <<: *hardened
+    image: orderflow/inventory:${TAG:-v1}
+    build:
+      context: ./services/inventory
+      additional_contexts:
+        common: ./services/common-py       # shared code, no copy-paste between services
+    environment:
+      <<: [*amqp-env, *otel-env]
+      OTEL_SERVICE_NAME: inventory
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    networks: [backend]
+    healthcheck: *worker-healthcheck
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 96M }
+
+  payment:
+    <<: *hardened
+    init: false                            # node handles SIGTERM itself for a graceful drain
+    image: orderflow/payment:${TAG:-v1}
+    build: ./services/payment
+    environment:
+      <<: [*amqp-env, *otel-env]
+      OTEL_SERVICE_NAME: payment
+      PAYMENT_FAILURE_RATE: "0.1"
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    networks: [backend]
+    stop_grace_period: 10s
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 128M }
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  notifier:
+    <<: *hardened
+    image: orderflow/notifier:${TAG:-v1}
+    build:
+      context: ./services/notifier
+      additional_contexts:
+        common: ./services/common-py
+    environment:
+      <<: [*amqp-env, *otel-env]
+      OTEL_SERVICE_NAME: notifier
+    volumes: [notifications:/data/outbox]
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+    networks: [backend]
+    healthcheck: *worker-healthcheck
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 96M }
+
+  dashboard:
+    <<: *hardened
+    image: orderflow/dashboard:${TAG:-v1}
+    build: ./services/dashboard
+    depends_on:
+      payment: { condition: service_healthy }
+    networks: [edge, backend]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.dashboard.rule: PathPrefix(`/`)
+      traefik.http.services.dashboard.loadbalancer.server.port: "8080"
+
+  # ---------------------------------------------- monitoring (opt-in profile) ----
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    profiles: [monitoring]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - promdata:/prometheus
+    networks: [backend, ops]
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    profiles: [monitoring]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"    # demo only: no login screen
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]
+    networks: [ops]
+    restart: unless-stopped
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: orderflow_ops
+      traefik.http.routers.grafana.rule: Host(`grafana.localhost`)
+      traefik.http.services.grafana.loadbalancer.server.port: "3000"
+
+networks:
+  edge:                       # Traefik <-> public-facing services
+    name: orderflow_edge
+  ops:                        # Traefik <-> admin UIs (Jaeger, RabbitMQ, Grafana)
+    name: orderflow_ops
+  backend:                    # databases and workers: no route to the outside world
+    internal: true
+  socket:                     # Traefik <-> socket proxy only
+    internal: true
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitdata:
+  notifications:
+  promdata:
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt

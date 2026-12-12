@@ -1,0 +1,19 @@
+{
+  "name": "orderflow-payment",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Simulated payment processor for OrderFlow",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "1.9.0",
+    "@opentelemetry/exporter-trace-otlp-http": "0.53.0",
+    "@opentelemetry/resources": "1.26.0",
+    "@opentelemetry/sdk-trace-base": "1.26.0",
+    "@opentelemetry/sdk-trace-node": "1.26.0",
+    "amqplib": "0.10.4",
+    "prom-client": "15.1.3"
+  }
+}

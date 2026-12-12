@@ -1,0 +1,7 @@
+# The "first attempt" Dockerfile, kept only to compare against the real one.
+# Single stage: the whole Go toolchain, source code and module cache ship to production.
+FROM golang:1.23
+WORKDIR /app
+COPY . .
+RUN go build -o orders .
+CMD ["./orders", "api"]

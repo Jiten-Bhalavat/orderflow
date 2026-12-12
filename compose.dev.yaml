@@ -1,0 +1,12 @@
+# Dev-only overlay:  docker compose -f compose.yaml -f compose.dev.yaml watch
+# `watch` syncs edited files into the running container, with no rebuild.
+services:
+  dashboard:
+    read_only: false            # sync has to write into the container filesystem
+    develop:
+      watch:
+        - action: sync
+          path: ./services/dashboard/public
+          target: /usr/share/nginx/html
+        - action: rebuild
+          path: ./services/dashboard/nginx.conf

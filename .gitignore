@@ -1,0 +1,5 @@
+.env
+secrets/*.txt
+bugs/.state
+node_modules/
+__pycache__/
